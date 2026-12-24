@@ -24,16 +24,25 @@ export default {
   markdownIt: md => {
     markdownItForm(md)
     markdownItContainers(md)
+    return md // Framework needs the instance back
   }
 }
 ```
 
-Add the stylesheets to your project:
+Framework takes one stylesheet, so copy `form.css` and `containers.css` to `src/styles/` and import them in a stylesheet of your own. A custom stylesheet replaces the theme, so import that too:
+
+```css
+/* src/style.css */
+@import url("observablehq:default.css");
+@import url("observablehq:theme-air.css");
+@import url("./styles/form.css");
+@import url("./styles/containers.css");
+```
 
 ```js
 // observablehq.config.js
 export default {
-  style: ['src/styles/form.css', 'src/styles/containers.css'],
+  style: 'style.css', // relative to the source root
   markdownIt: md => markdownItDocmd(md),
 }
 ```
@@ -74,7 +83,7 @@ export default {
 | `> opt1, opt2` | Radio buttons (≤ 3 options) |
 | `>> opt1, opt2` | Select dropdown (forced) |
 | `> opt1, opt2, opt3, opt4` | Select dropdown (auto, > 3 options) |
-| `>> @varName` | Dynamic select, populated at runtime |
+| `>> @varName` | Dynamic select: options from a page variable |
 | `> = default` | Checkbox (bare `>`) |
 | `= value` | Checkbox with default checked state |
 | `Label =` | Readonly display field |
@@ -226,7 +235,7 @@ pipe-table lines
 | `radio` | `> opt1, opt2` (≤ 3) | `<input type="radio">` group |
 | `select` | `>>` or > 3 options or `@var` | `<select>` |
 
-**Dynamic selects** emit `data-options-src="varName"` and are wired up at runtime by a small `<script type="module">` injected once per page. The script reads from `window.__observableRuntime` (Observable Framework's reactive runtime) to populate the `<select>` when the named variable changes.
+**Dynamic selects** emit a `${…}` expression inside the `<select>` that turns the variable (any iterable of values, `name` or `object.name`) into `<option>` elements. Framework evaluates it again when the variable changes; the chosen value is kept if it is still in the list. The variable name is also in `data-options-src`.
 
 **Colspan** is detected by counting consecutive empty cells after each non-empty one and emitting `style="grid-column: span N"`.
 
@@ -254,9 +263,9 @@ more content
 
 **`splitOnHeadings`** scans the block body for `##` headings, collecting lines between them into sections. Section headings also accept `icon:name` and `.class` inline attributes.
 
-**Tab sync:** clicking a tab fires a DOM event that searches all other `.tabs-container` elements on the page for buttons with matching text content and activates them. This cross-group sync is handled by the `TABS_RUNTIME` inline script, emitted once per page.
+**Tab sync:** the `TABS_RUNTIME` inline script, emitted once per page, listens for clicks on the document. It activates the clicked tab, then the tab with the same text in every other tab group.
 
-**Unique tab group IDs** are generated with a module-level counter (`tabGroupCounter`). This counter resets on each Observable Framework hot-reload since the module is re-evaluated.
+**Unique tab group IDs** are numbered per page (`pageCounter` in `markdown-it-fence.js`). Every parse of a page has to give the same HTML, because Framework's live preview reloads the page when it differs.
 
 ---
 

@@ -34,7 +34,7 @@
  * contain a :::form.
  */
 
-import { colonFenceRule } from './markdown-it-fence.js';
+import { colonFenceRule, oncePerPage, pageCounter } from './markdown-it-fence.js';
 
 // ---------------------------------------------------------------------------
 // Attribute parser for opener line
@@ -143,15 +143,14 @@ function iconHtml(name) {
 // Tabs renderer
 // ---------------------------------------------------------------------------
 
-// Module-level counter for unique tab group IDs across a single render pass.
-let tabGroupCounter = 0;
+// Numbers the tab groups on a page, for unique IDs.
+const nextTabGroup = pageCounter();
 
-function renderTabs(content, attrs, md, env = {}) {
+function renderTabs(content, attrs, md, env) {
   const sections = splitOnHeadings(content);
   if (!sections.length) return '<div class="tabs-container"></div>';
 
-  tabGroupCounter += 1;
-  const groupId = `tabs-${tabGroupCounter}`;
+  const groupId = `tabs-${nextTabGroup(env)}`;
   const extraClass = attrs.cssClass ? ` ${escAttr(attrs.cssClass)}` : '';
   const ariaLabel = attrs.title ? ` aria-label="${escAttr(attrs.title)}"` : '';
 
@@ -171,7 +170,7 @@ function renderTabs(content, attrs, md, env = {}) {
     const panelId = `${groupId}-panel-${i}`;
     const hidden = i !== 0;
     const bodyMd = s.body.join('\n');
-    const bodyHtml = md ? md.render(bodyMd, env) : escHtml(bodyMd);
+    const bodyHtml = md ? md.render(bodyMd, env ?? {}) : escHtml(bodyMd);
     const hiddenClass = hidden ? ' tabs-panel--hidden' : '';
     const hiddenAttr = hidden ? ' hidden' : '';
     html += `  <div class="tabs-panel${hiddenClass}" role="tabpanel" id="${panelId}" aria-labelledby="${tabId}"${hiddenAttr}>\n`;
@@ -234,63 +233,37 @@ function renderSingleCard(content, attrs, md, env = {}) {
 // Runtime script (tabs interactivity, emitted once per page)
 // ---------------------------------------------------------------------------
 
+// One click listener on the document, so it also covers tabs that are added or
+// replaced later (such as by Framework's live preview).
 const TABS_RUNTIME = `
 <script type="module">
 (function() {
-  function initTabs(container) {
-    const buttons = container.querySelectorAll('[role="tab"]')
-    const panels  = container.querySelectorAll('[role="tabpanel"]')
+  if (window.__containerTabs) return
+  window.__containerTabs = true
 
-    buttons.forEach((btn, i) => {
-      btn.addEventListener('click', () => {
-        buttons.forEach(b => {
-          b.setAttribute('aria-selected', 'false')
-          b.classList.remove('tabs-nav__btn--active')
-        })
-        panels.forEach(p => {
-          p.hidden = true
-          p.classList.add('tabs-panel--hidden')
-        })
-        btn.setAttribute('aria-selected', 'true')
-        btn.classList.add('tabs-nav__btn--active')
-        panels[i].hidden = false
-        panels[i].classList.remove('tabs-panel--hidden')
-
-        const label = btn.textContent.trim()
-        document.querySelectorAll('.tabs-container').forEach(other => {
-          if (other === container) return
-          const otherBtns   = other.querySelectorAll('[role="tab"]')
-          const otherPanels = other.querySelectorAll('[role="tabpanel"]')
-          otherBtns.forEach((ob, oi) => {
-            if (ob.textContent.trim() === label) {
-              otherBtns.forEach(b => {
-                b.setAttribute('aria-selected', 'false')
-                b.classList.remove('tabs-nav__btn--active')
-              })
-              otherPanels.forEach(p => {
-                p.hidden = true
-                p.classList.add('tabs-panel--hidden')
-              })
-              ob.setAttribute('aria-selected', 'true')
-              ob.classList.add('tabs-nav__btn--active')
-              otherPanels[oi].hidden = false
-              otherPanels[oi].classList.remove('tabs-panel--hidden')
-            }
-          })
-        })
-      })
+  function select(btn) {
+    btn.closest('[role="tablist"]').querySelectorAll('[role="tab"]').forEach(b => {
+      const active = b === btn
+      b.setAttribute('aria-selected', String(active))
+      b.classList.toggle('tabs-nav__btn--active', active)
+      const panel = document.getElementById(b.getAttribute('aria-controls'))
+      panel.hidden = !active
+      panel.classList.toggle('tabs-panel--hidden', !active)
     })
   }
 
-  function init() {
-    document.querySelectorAll('.tabs-container').forEach(initTabs)
-  }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', init)
-  } else {
-    init()
-  }
+  document.addEventListener('click', event => {
+    const btn = event.target.closest('.tabs-nav__btn')
+    if (!btn) return
+    select(btn)
+    const nav = btn.closest('.tabs-nav')
+    const label = btn.textContent.trim()
+    document.querySelectorAll('.tabs-nav').forEach(other => {
+      if (other === nav) return
+      const match = Array.from(other.querySelectorAll('.tabs-nav__btn')).find(b => b.textContent.trim() === label)
+      if (match) select(match)
+    })
+  })
 })()
 </script>
 `;
@@ -300,7 +273,7 @@ const TABS_RUNTIME = `
 // ---------------------------------------------------------------------------
 
 export default function markdownItContainers(md) {
-  let tabsRuntimeEmitted = false;
+  const isFirst = oncePerPage();
 
   // Bodies are rendered with md.render(…, env), so fences nested inside them (with
   // fewer colons) are handled by the same block rules.
@@ -311,10 +284,7 @@ export default function markdownItContainers(md) {
 
     if (type === 'tabs') {
       html = renderTabs(content, attrs, md, env);
-      if (!tabsRuntimeEmitted) {
-        runtime = TABS_RUNTIME;
-        tabsRuntimeEmitted = true;
-      }
+      if (isFirst(env)) runtime = TABS_RUNTIME;
     } else if (type === 'cards') {
       html = renderCards(content, attrs, md, env);
     } else if (type === 'card') {
@@ -327,6 +297,7 @@ export default function markdownItContainers(md) {
   md.block.ruler.before('fence', 'container_fence', colonFenceRule(['tabs', 'cards', 'card'], renderFence), {
     alt: ['paragraph', 'reference', 'blockquote', 'list'],
   });
+  return md;
 }
 
 export {

@@ -18,4 +18,5 @@ import markdownItContainers from './markdown-it-containers.js';
 export default function markdownItDocmd(md) {
   markdownItForm(md);
   markdownItContainers(md);
+  return md;
 }

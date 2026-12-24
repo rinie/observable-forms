@@ -1,6 +1,9 @@
 import assert from 'assert';
-import { parseFenceOpener, findFenceClose, colonFenceRule } from './markdown-it-fence.js';
+import {
+  parseFenceOpener, findFenceClose, colonFenceRule, oncePerPage,
+} from './markdown-it-fence.js';
 import markdownItForm from './markdown-it-form.js';
+import markdownItDocmd from './markdown-it-docmd.js';
 import markdownItContainers, { renderSingleCard } from './markdown-it-containers.js';
 
 let passed = 0;
@@ -240,6 +243,43 @@ test('form without blank lines around it', () => {
   has(html, '<p>before</p>');
   has(html, 'name="a"');
   has(html, '<p>after</p>');
+});
+
+// ---------------------------------------------------------------------------
+// Use in Framework
+// ---------------------------------------------------------------------------
+
+test('plugins return the markdown-it instance', () => {
+  for (const plugin of [markdownItDocmd, markdownItForm, markdownItContainers]) {
+    const md = { block: { ruler: { before() {} } } };
+    eq(plugin(md), md);
+  }
+});
+
+test('oncePerPage is true once for each env', () => {
+  const isFirst = oncePerPage();
+  const page = {};
+  eq([isFirst(page), isFirst(page), isFirst({})], [true, false, true]);
+});
+
+test('every parse gives the same HTML, with each script once', () => {
+  const rules = [];
+  markdownItDocmd({ block: { ruler: { before: (_anchor, _name, fn) => rules.push(fn) } }, render: (s) => s });
+  const src = ':::form\n| 1fr |\n| A [a] |\n:::\n:::tabs\n## One\ntext\n:::';
+  const parse = (env) => {
+    const { state, lineCount } = makeState(`${src}\n${src}`);
+    state.env = env;
+    while (state.line < lineCount) assert(rules.some((rule) => rule(state, state.line, lineCount, false)));
+    return state.tokens.map((t) => t.content).join('');
+  };
+  const first = parse({});
+  for (const html of [first, parse({}), parse({})]) {
+    eq(html, first);
+    has(html, 'data-tabs-group="tabs-1"');
+    has(html, 'data-tabs-group="tabs-2"');
+    eq(count(html, 'window.formSetOptions ='), 1);
+    eq(count(html, 'window.__containerTabs = true'), 1);
+  }
 });
 
 // ---------------------------------------------------------------------------
