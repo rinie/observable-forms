@@ -279,6 +279,38 @@ test('plain text with $ inside a word is not an expression', () => {
 });
 
 // ---------------------------------------------------------------------------
+// Dynamic select options
+// ---------------------------------------------------------------------------
+
+// Evaluate the emitted ${…} expression with a stand-in for the page.
+function dynamicOptions(cell, variable, values, current) {
+  const html = renderFormBlock(`| 1fr |\n| ${cell} |`);
+  const expression = html.slice(html.indexOf('${') + 2, html.lastIndexOf('}\n'));
+  const document = {
+    getElementById: () => (current === undefined ? null : { value: current }),
+    createElement: () => ({}),
+  };
+  const options = new Function('document', variable, `return ${expression}`)(document, values);
+  return options.map((o) => (o.selected ? `*${o.value}` : o.value));
+}
+
+test('dynamic select options come from the variable, with the default selected', () => {
+  eq(dynamicOptions('Country [c] >> @countries = NL', 'countries', ['BE', 'NL']), ['BE', '*NL']);
+  eq(dynamicOptions('Year [y] >> @years', 'years', new Set([2025, 2026])), ['2025', '2026']);
+  eq(dynamicOptions('Country [c] >> @data.countries', 'data', { countries: ['BE'] }), ['BE']);
+});
+
+test('dynamic select keeps the chosen value while it is in the list', () => {
+  const cell = 'Country [c] >> @countries = NL';
+  eq(dynamicOptions(cell, 'countries', ['BE', 'NL', 'DE'], 'DE'), ['BE', 'NL', '*DE']);
+  eq(dynamicOptions(cell, 'countries', ['BE', 'NL'], 'DE'), ['BE', '*NL']);
+});
+
+test('dynamic select source that is not a variable name is not evaluated', () => {
+  hasNot(renderFormBlock('| 1fr |\n| A [a] >> @a-b |'), '${');
+});
+
+// ---------------------------------------------------------------------------
 console.log(`\n${'─'.repeat(40)}`);
 console.log(`  ${passed} passed, ${failed} failed`);
 if (failed) process.exit(1);

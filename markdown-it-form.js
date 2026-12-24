@@ -4,7 +4,7 @@
  *
  * Usage in observablehq.config.js:
  *   import markdownItForm from './src/markdown-it-form.js'
- *   export default { markdownIt: md => { markdownItForm(md) } }
+ *   export default { markdownIt: md => markdownItForm(md) }
  *
  * Syntax:
  *   :::form
@@ -21,7 +21,7 @@
  * inside a ::::card.
  */
 
-import { colonFenceRule } from './markdown-it-fence.js';
+import { colonFenceRule, oncePerPage } from './markdown-it-fence.js';
 
 // ---------------------------------------------------------------------------
 // Cell parser
@@ -43,6 +43,7 @@ function deriveFieldName(label) {
 // ---------------------------------------------------------------------------
 
 const EXPR_LABEL_RE = /^\$[\w$]*$/;
+const VARIABLE_RE = /^[A-Za-z_$][\w$]*(?:\.[A-Za-z_$][\w$]*)*$/;
 const CLASSES = String.raw`\.[\w-]+(?:\s+\.[\w-]+)*`;
 const TEMPLATE_RE = new RegExp(
   String.raw`\`([^\`]*)\`(?:\{(${CLASSES})\})?|\{([A-Za-z_$][\w$]*)\}|\{(${CLASSES})\}`,
@@ -308,9 +309,28 @@ ${radios}
 </div>`;
 }
 
+// The options of a dynamic select, as a ${…} expression that returns <option>
+// elements. Framework evaluates it again when the variable changes; the chosen
+// value is kept if it is still in the list.
+function emitDynamicOptions(field) {
+  if (!VARIABLE_RE.test(field.optionsSrc)) return '';
+  const literal = (s) => JSON.stringify(s).replace(/</g, '\\u003c');
+  return `\${((values) => {
+  const list = Array.from(values, String);
+  const current = document.getElementById(${literal(field.name)})?.value;
+  const chosen = list.includes(current) ? current : ${literal(field.defaultValue)};
+  return list.map((value) => {
+    const option = document.createElement("option");
+    option.value = option.textContent = value;
+    option.selected = value === chosen;
+    return option;
+  });
+})(${field.optionsSrc})}`;
+}
+
 function emitSelect(field) {
   const optionsHtml = field.optionsSrc
-    ? ''
+    ? emitDynamicOptions(field)
     : field.options.map((opt) => {
       const selected = field.defaultValue === opt ? ' selected' : '';
       return `  <option value="${escAttr(opt)}"${selected}>${escAttr(opt)}</option>`;
@@ -435,26 +455,15 @@ function renderFormBlock(content) {
 }
 
 // ---------------------------------------------------------------------------
-// Observable Framework runtime stub (emitted once per page)
+// Helpers for setting options from page code (emitted once per page)
 // ---------------------------------------------------------------------------
 
 const RUNTIME_SCRIPT = `
 <script type="module">
 (function() {
-  function bindDynamicSelects() {
-    document.querySelectorAll('select[data-options-src]').forEach(sel => {
-      const src = sel.dataset.optionsSrc
-      if (typeof window.__observableRuntime !== 'undefined') {
-        window.__observableRuntime.observe(src, values => {
-          replaceOptions(sel, values)
-        })
-      }
-    })
-  }
-
   window.replaceOptions = function(sel, values) {
     const current = sel.value
-    sel.innerHTML = ''
+    sel.querySelectorAll('option').forEach(opt => opt.remove())
     values.forEach(v => {
       const opt = document.createElement('option')
       opt.value = v
@@ -469,12 +478,6 @@ const RUNTIME_SCRIPT = `
       window.replaceOptions(sel, values)
     })
   }
-
-  if (document.readyState === 'loading') {
-    document.addEventListener('DOMContentLoaded', bindDynamicSelects)
-  } else {
-    bindDynamicSelects()
-  }
 })()
 </script>
 `;
@@ -484,20 +487,16 @@ const RUNTIME_SCRIPT = `
 // ---------------------------------------------------------------------------
 
 export default function markdownItForm(md) {
-  let runtimeEmitted = false;
+  const isFirst = oncePerPage();
 
-  const renderFence = (opener, body) => {
-    let runtime = '';
-    if (!runtimeEmitted) {
-      runtime = RUNTIME_SCRIPT;
-      runtimeEmitted = true;
-    }
-    return runtime + renderFormBlock(body);
-  };
+  const renderFence = (opener, body, env) => (
+    (isFirst(env) ? RUNTIME_SCRIPT : '') + renderFormBlock(body)
+  );
 
   md.block.ruler.before('fence', 'form_fence', colonFenceRule(['form'], renderFence), {
     alt: ['paragraph', 'reference', 'blockquote', 'list'],
   });
+  return md;
 }
 
 export {

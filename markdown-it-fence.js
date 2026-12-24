@@ -65,10 +65,35 @@ function colonFenceRule(types, render) {
   };
 }
 
+// Returns a function that counts 1, 2, 3… for each page, identified by its env.
+// Framework uses one markdown-it instance for all pages and parses each page
+// more than once (first only for its title), and every parse must give the same
+// HTML: the live preview reloads the page when it differs. Without an env, all
+// calls share one count.
+function pageCounter() {
+  const counts = new WeakMap();
+  const shared = {};
+  return (env) => {
+    const page = env ?? shared;
+    const n = (counts.get(page) ?? 0) + 1;
+    counts.set(page, n);
+    return n;
+  };
+}
+
+// Returns a function that is true the first time it is called for a page, and
+// always when there is no env to tell pages apart.
+function oncePerPage() {
+  const count = pageCounter();
+  return (env) => !env || count(env) === 1;
+}
+
 export {
   OPEN_RE,
   CLOSE_RE,
   parseFenceOpener,
   findFenceClose,
   colonFenceRule,
+  pageCounter,
+  oncePerPage,
 };
